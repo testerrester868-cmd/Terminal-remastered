@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Terminal — every Termux command, without root</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --green: #4ade80;
+    --cyan: #7dd3fc;
+    --dim: #64748b;
+    --text: #e2e8f0;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+  .mono { font-family: 'Courier New', monospace; }
+
+  /* ---------- "video" stage ---------- */
+  #stage {
+    position: relative;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .scene {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity .9s ease, transform .9s ease;
+    pointer-events: none;
+  }
+  .scene.active {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  .scene h1 {
+    font-size: clamp(2.4rem, 8vw, 5rem);
+    color: var(--green);
+    letter-spacing: .04em;
+  }
+  .scene h2 {
+    font-size: clamp(1.4rem, 4vw, 2.4rem);
+    margin-top: 14px;
+    font-weight: 600;
+  }
+  .scene p.sub {
+    margin-top: 16px;
+    color: var(--dim);
+    font-size: clamp(1rem, 2.5vw, 1.2rem);
+    max-width: 640px;
+  }
+  .badge {
+    display: inline-block;
+    margin-top: 22px;
+    padding: 8px 18px;
+    border: 1px solid var(--green);
+    border-radius: 999px;
+    color: var(--green);
+    font-size: .95rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  .cursor {
+    display: inline-block;
+    width: .55em;
+    height: 1.1em;
+    background: var(--green);
+    vertical-align: text-bottom;
+    margin-left: 6px;
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ---------- fake terminal scene ---------- */
+  .terminal {
+    width: min(720px, 92vw);
+    background: #06080c;
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    box-shadow: 0 24px 80px rgba(74, 222, 128, .08);
+    text-align: left;
+    overflow: hidden;
+  }
+  .term-bar {
+    background: #111827;
+    padding: 10px 14px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .term-bar span {
+    width: 12px; height: 12px; border-radius: 50%;
+  }
+  .dot-r { background: #ef4444; } .dot-y { background: #f59e0b; } .dot-g { background: #22c55e; }
+  .term-title {
+    margin-left: auto;
+    color: var(--dim);
+    font-size: .8rem;
+  }
+  .term-body {
+    padding: 18px 20px 24px;
+    font-size: clamp(.85rem, 2.4vw, 1.05rem);
+    line-height: 1.65;
+    min-height: 260px;
+    white-space: pre-wrap;
+    color: var(--green);
+  }
+  .term-body .out { color: var(--text); }
+  .term-body .cmd-prompt { color: var(--cyan); }
+
+  /* ---------- features ---------- */
+  .features {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+    margin-top: 30px;
+    width: min(860px, 92vw);
+  }
+  .card {
+    background: #0f1520;
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    padding: 18px;
+    text-align: left;
+  }
+  .card b { color: var(--cyan); display: block; margin-bottom: 6px; }
+  .card span { color: var(--dim); font-size: .92rem; line-height: 1.5; }
+
+  /* ---------- download button ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 34px;
+    padding: 16px 34px;
+    background: var(--green);
+    color: #052e16;
+    font-weight: 700;
+    font-size: 1.1rem;
+    border-radius: 12px;
+    text-decoration: none;
+    transition: transform .15s ease, box-shadow .15s ease;
+    box-shadow: 0 10px 30px rgba(74, 222, 128, .25);
+  }
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 36px rgba(74, 222, 128, .4); }
+  .btn.ghost {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid #334155;
+    box-shadow: none;
+  }
+  .gh-icon { width: 22px; height: 22px; fill: currentColor; }
+
+  /* ---------- progress bar ---------- */
+  #progress {
+    position: fixed;
+    top: 0; left: 0;
+    height: 4px;
+    width: 0%;
+    background: var(--green);
+    z-index: 10;
+    transition: width .3s linear;
+  }
+  .controls {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    display: flex;
+    gap: 10px;
+    z-index: 10;
+  }
+  .controls button {
+    background: #0f1520;
+    color: var(--text);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 14px;
+    cursor: pointer;
+    font-size: .85rem;
+  }
+  .controls button:hover { border-color: var(--green); color: var(--green); }
+
+  footer {
+    position: fixed;
+    bottom: 16px;
+    left: 18px;
+    color: var(--dim);
+    font-size: .8rem;
+    z-index: 10;
+  }
+  footer a { color: var(--cyan); text-decoration: none; }
+</style>
+</head>
+<body>
+
+<div id="progress"></div>
+
+<div id="stage">
+
+  <!-- Scene 1: title -->
+  <section class="scene active" data-dur="3800">
+    <span class="badge mono">no root required</span>
+    <h1 class="mono">Terminal<span class="cursor"></span></h1>
+    <p class="sub">A terminal app for Android with every Termux-style command — running fully inside your app sandbox.</p>
+  </section>
+
+  <!-- Scene 2: fake terminal typing -->
+  <section class="scene" data-dur="9000">
+    <div class="terminal">
+      <div class="term-bar">
+        <span class="dot-r"></span><span class="dot-y"></span><span class="dot-g"></span>
+        <span class="term-title mono">terminal — /data/data/com.terminal.terminal/files</span>
+      </div>
+      <div class="term-body mono" id="termBody"></div>
+    </div>
+  </section>
+
+  <!-- Scene 3: features -->
+  <section class="scene" data-dur="6000">
+    <h2>Everything you need. Nothing you don't.</h2>
+    <div class="features">
+      <div class="card"><b>~55 built-in commands</b><span class="mono">ls cd cp mv rm grep sort find tree cat chmod sha256sum …</span></div>
+      <div class="card"><b>System tools too</b><span class="mono">ping · ps · top · df · getprop · tar — via the system shell</span></div>
+      <div class="card"><b>Pipes &amp; chains</b><span class="mono">ls | grep log &nbsp;&amp;&amp; cat file &gt; out.txt</span></div>
+      <div class="card"><b>Termux extras</b><span class="mono">termux-setup-storage · termux-open · termux-battery-status</span></div>
+    </div>
+  </section>
+
+  <!-- Scene 4: download -->
+  <section class="scene" data-dur="999999">
+    <h2>Ready to try it?</h2>
+    <p class="sub">Grab the APK from the GitHub releases tab — install, open, type <span class="mono" style="color:var(--green)">help</span>.</p>
+    <a class="btn" href="https://github.com/testerrester868-cmd/Terminal-remastered/releases/tag/Terminal" target="_blank" rel="noopener">
+      <svg class="gh-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      Download Terminal-1.0.apk
+    </a>
+    <a class="btn ghost" href="https://github.com/testerrester868-cmd/Terminal-remastered" target="_blank" rel="noopener">View source on GitHub</a>
+  </section>
+
+</div>
+
+<div class="controls">
+  <button id="replayBtn">&#8635; Replay</button>
+  <button id="skipBtn">Skip &#8594;</button>
+</div>
+
+<footer class="mono">
+  <a href="https://github.com/testerrester868-cmd/Terminal-remastered/releases/tag/Terminal" target="_blank" rel="noopener">github.com/testerrester868-cmd/Terminal-remastered</a>
+</footer>
+
+<script>
+(function () {
+  const scenes = Array.from(document.querySelectorAll('.scene'));
+  const progress = document.getElementById('progress');
+  const termBody = document.getElementById('termBody');
+  let current = -1;
+  let timer = null;
+  let typer = null;
+
+  const script = [
+    { p: 'user@localhost:~$', t: 'ls', o: 'documents/  downloads/  notes.txt' },
+    { p: 'user@localhost:~$', t: 'uname -a', o: 'Linux localhost Android aarch64' },
+    { p: 'user@localhost:~$', t: 'termux-setup-storage', o: 'Created ~/storage/shared' },
+    { p: 'user@localhost:~$', t: 'echo "no root needed :)"', o: 'no root needed :)' }
+  ];
+
+  function typeScript(done) {
+    termBody.textContent = '';
+    let line = 0;
+    function typeLine() {
+      if (line >= script.length) { done && done(); return; }
+      const entry = script[line];
+      const promptSpan = document.createElement('span');
+      promptSpan.className = 'cmd-prompt';
+      promptSpan.textContent = entry.p + ' ';
+      const cmdSpan = document.createElement('span');
+      const outSpan = document.createElement('span');
+      outSpan.className = 'out';
+      termBody.appendChild(promptSpan);
+      termBody.appendChild(cmdSpan);
+      termBody.appendChild(document.createTextNode('\n'));
+      let i = 0;
+      typer = setInterval(function () {
+        cmdSpan.textContent = entry.t.slice(0, ++i);
+        if (i >= entry.t.length) {
+          clearInterval(typer);
+          setTimeout(function () {
+            outSpan.textContent = entry.o;
+            termBody.insertBefore(outSpan, null);
+            termBody.appendChild(document.createTextNode('\n'));
+            line++;
+            setTimeout(typeLine, 450);
+          }, 250);
+        }
+      }, 55);
+    }
+    typeLine();
+  }
+
+  function show(index) {
+    if (index >= scenes.length) index = scenes.length - 1;
+    if (index === current) return;
+    if (current >= 0) scenes[current].classList.remove('active');
+    current = index;
+    scenes[current].classList.add('active');
+    progress.style.width = ((current + 1) / scenes.length * 100) + '%';
+    clearTimeout(timer);
+    clearInterval(typer);
+    if (current === 1) {
+      typeScript(null);
+    }
+    const dur = parseInt(scenes[current].dataset.dur, 10);
+    if (current < scenes.length - 1) {
+      timer = setTimeout(function () { show(current + 1); }, dur);
+    }
+  }
+
+  document.getElementById('skipBtn').addEventListener('click', function () {
+    if (current < scenes.length - 1) show(current + 1);
+  });
+  document.getElementById('replayBtn').addEventListener('click', function () {
+    show(0);
+  });
+
+  show(0);
+})();
+</script>
+
+</body>
+</html>
